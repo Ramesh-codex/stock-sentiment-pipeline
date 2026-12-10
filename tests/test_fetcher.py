@@ -35,3 +35,21 @@ def test_match_tickers_no_match():
 
 def test_match_tickers_case_insensitive():
     assert "NVDA" in match_tickers("NVIDIA announces new GPU")
+
+def test_match_tickers_needs_whole_words():
+    """Regression: substring matching sent these to AMZN, AAPL and GOOGL."""
+    for title in [
+        "New tax laws hit retailers",
+        "Pineapple exports rise",
+        "Primetime TV ratings fall",
+        "Subprime loans climb",
+        "Banks raise prime rate",
+        "Gemini crypto exchange files for IPO",
+    ]:
+        assert match_tickers(title) == [], title
+
+
+def test_match_tickers_possessive_and_plural():
+    assert match_tickers("Apple's margins improve") == ["AAPL"]
+    assert match_tickers("Demand for GPUs stays high") == ["NVDA"]
+    assert match_tickers("AWS outage hits airlines") == ["AMZN"]

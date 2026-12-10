@@ -12,8 +12,8 @@ RSS feeds ──> Producer ──> Redis Stream ──> FinBERT Worker ──> R
               Grafana <── Prometheus <── FastAPI /metrics <────────┘
 ```
 
-- **Ingestion**: polls free financial RSS feeds, tags headlines to tickers (AAPL, TSLA, NVDA, MSFT, GOOGL, AMZN) by keyword, deduplicates atomically via Redis `SADD`
-- **Queue**: Redis Streams with a consumer group — at-least-once delivery, explicit `XACK`
+- **Ingestion**: polls free financial RSS feeds, tags headlines to tickers (AAPL, TSLA, NVDA, MSFT, GOOGL, AMZN) by whole-word keyword, deduplicates atomically via Redis `SADD`
+- **Queue**: Redis Streams with a consumer group — at-least-once delivery: result and `XACK` are written in one transaction, messages left by a crashed worker are reclaimed after 60 s, and bad messages go to `headlines:dead`
 - **Sentiment**: FinBERT (finance-tuned BERT) text classification on CPU
 - **API**: FastAPI serving per-ticker aggregate sentiment (-1 bearish … +1 bullish) and Prometheus metrics
 - **Observability**: Prometheus scrapes every 5s; Grafana dashboards for queue depth and latency percentiles
@@ -63,9 +63,13 @@ The queue absorbs bursts ~150x faster than the model drains them — which is th
 
 **5. Warm-up matters.** First inference: 242 ms; steady state: ~46 ms. Production ML services should send warm-up requests before joining a load balancer.
 
+**6. A consumer group alone is not crash recovery.** `XREADGROUP` with `>` only returns new messages, so a headline being scored when the worker died stayed pending forever: 3 sent, 2 processed after a restart. The queue gauge hid it, because `lag` excludes delivered-but-unacked entries. Fixed with `XAUTOCLAIM`, a limit of 3 deliveries, and lag + pending in the gauge. Covered by `tests/test_worker.py` against a real Redis.
+
+**7. Substring matching tagged the wrong companies.** "Tax **laws**" matched AMZN (via "aws") and "Pine**apple**" matched AAPL. Keywords now match whole words, and ambiguous ones ("prime", "gemini") were removed, which can miss headlines that never name the company.
+
 ## CI
 
-GitHub Actions on every push: unit tests (lightweight deps only — no torch — so the test job finishes in ~30 s), then Docker image build + compose validation, gated on tests passing.
+GitHub Actions on every push: unit and crash-recovery tests (real Redis, lightweight deps only — no torch), then Docker image build + compose validation, gated on tests passing.
 
 ## Stack
 

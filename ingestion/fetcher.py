@@ -1,7 +1,8 @@
 """Fetches financial news headlines from free RSS feeds."""
 
-import time
 import hashlib
+import re
+import time
 
 import feedparser
 
@@ -12,14 +13,21 @@ FEEDS = {
     "marketwatch": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
 }
 
-# Tickers we track and keywords that map headlines to them
+# Tickers we track and keywords that map headlines to them. Matched as whole
+# words, so "laws" is not AWS. Avoid words that are ambiguous on their own
+# ("prime" rate, "gemini" the crypto exchange): the company name covers those.
 TICKER_KEYWORDS = {
-    "AAPL": ["apple", "iphone", "tim cook"],
-    "TSLA": ["tesla", "elon musk", "cybertruck"],
-    "NVDA": ["nvidia", "jensen huang", "gpu"],
+    "AAPL": ["apple", "iphone", "iphones", "tim cook"],
+    "TSLA": ["tesla", "elon musk", "cybertruck", "cybertrucks"],
+    "NVDA": ["nvidia", "jensen huang", "gpu", "gpus"],
     "MSFT": ["microsoft", "azure", "copilot"],
-    "GOOGL": ["google", "alphabet", "gemini"],
-    "AMZN": ["amazon", "aws", "prime"],
+    "GOOGL": ["google", "alphabet"],
+    "AMZN": ["amazon", "aws"],
+}
+
+TICKER_PATTERNS = {
+    ticker: re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + r")\b", re.IGNORECASE)
+    for ticker, words in TICKER_KEYWORDS.items()
 }
 
 
@@ -29,13 +37,8 @@ def make_id(title: str) -> str:
 
 
 def match_tickers(title: str) -> list[str]:
-    """Return tickers whose keywords appear in the headline."""
-    lower = title.lower()
-    return [
-        ticker
-        for ticker, words in TICKER_KEYWORDS.items()
-        if any(w in lower for w in words)
-    ]
+    """Return tickers whose keywords appear in the headline as whole words."""
+    return [t for t, pattern in TICKER_PATTERNS.items() if pattern.search(title)]
 
 
 def fetch_headlines() -> list[dict]:

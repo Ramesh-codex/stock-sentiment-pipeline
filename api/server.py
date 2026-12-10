@@ -1,14 +1,14 @@
 """FastAPI service exposing sentiment scores and Prometheus metrics."""
 
 import json
+import os
 import statistics
-import os 
+
 import redis
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
 
 app = FastAPI(title="Stock Sentiment API")
-import os
 
 r = redis.Redis(
     host=os.getenv("REDIS_HOST", "localhost"), port=6379, decode_responses=True
@@ -47,15 +47,18 @@ def sentiment(ticker: str, limit: int = 10):
         "items": items,
     }
 
+
 def get_lag(r: redis.Redis) -> int:
-    """True unprocessed count: stream entries not yet delivered+acked by our group."""
+    """Unprocessed count: entries not yet delivered (lag) plus delivered but unacked."""
     try:
         for g in r.xinfo_groups("headlines"):
             if g["name"] == "sentiment-workers":
-                return g.get("lag") or 0
+                return (g.get("lag") or 0) + g["pending"]
     except redis.ResponseError:
         pass  # stream doesn't exist yet
     return 0
+
+
 @app.get("/metrics", response_class=PlainTextResponse)
 def metrics():
     """Prometheus-format metrics."""
@@ -65,7 +68,7 @@ def metrics():
         "# TYPE sentiment_queue_depth gauge",
         f"sentiment_queue_depth {get_lag(r)}",
     ]
-    if samples:
+    if len(samples) >= 2:  # quantiles() raises on a single sample
         qs = statistics.quantiles(samples, n=100)
         lines += [
             "# HELP inference_latency_ms FinBERT inference latency",
@@ -75,4 +78,4 @@ def metrics():
             f'inference_latency_ms{{quantile="0.99"}} {qs[98]:.1f}',
             f"inference_latency_ms_count {len(samples)}",
         ]
-    return "\n".join(lines)
+    return "\n".join(lines) + "\n"
